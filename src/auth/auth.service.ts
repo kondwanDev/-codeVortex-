@@ -1,49 +1,73 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { UserRole } from '../common/enums';
-
-export interface RegisterUserDto {
-  email: string;
-  password: string;
-  role?: UserRole;
-}
-
-export interface LoginUserDto {
-  email: string;
-  password: string;
-}
+import {
+  Injectable,
+  ConflictException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { JwtService } from '@nestjs/jwt';
+import * as bcrypt from 'bcrypt';
+import { User, Role } from './entities/user.entity';
+import { RegisterDto } from './dto/register.dto';
+import { LoginDto } from './dto/login.dto';
 
 @Injectable()
 export class AuthService {
-  private readonly users = new Map<string, { email: string; password: string; role: UserRole }>();
+  constructor(
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
+    private readonly jwtService: JwtService,
+  ) {}
 
-  register(dto: RegisterUserDto) {
-    const existing = this.users.get(dto.email);
+  async register(dto: RegisterDto) {
+    const existing = await this.userRepository.findOne({
+      where: { email: dto.email },
+    });
     if (existing) {
-      throw new UnauthorizedException('User already exists');
+      throw new ConflictException('Email is already registered');
     }
 
-    const user = {
-      email: dto.email,
-      password: dto.password,
-      role: dto.role ?? UserRole.Customer,
-    };
+    const hashedPassword = await bcrypt.hash(dto.password, 10);
 
-    this.users.set(dto.email, user);
-    return {
-      message: 'User registered successfully',
-      user: { email: user.email, role: user.role },
-    };
+    const user = this.userRepository.create({
+      email: dto.email,
+      password: hashedPassword,
+      role: Role.CUSTOMER,
+    });
+
+    const saved = await this.userRepository.save(user);
+
+    return this.buildAuthResponse(saved);
   }
 
-  login(dto: LoginUserDto) {
-    const user = this.users.get(dto.email);
-    if (!user || user.password !== dto.password) {
-      throw new UnauthorizedException('Invalid credentials');
+  async login(dto: LoginDto) {
+    const user = await this.userRepository.findOne({
+      where: { email: dto.email },
+    });
+    if (!user) {
+      throw new UnauthorizedException('Invalid email or password');
     }
 
+    const passwordMatches = await bcrypt.compare(dto.password, user.password);
+    if (!passwordMatches) {
+      throw new UnauthorizedException('Invalid email or password');
+    }
+
+    return this.buildAuthResponse(user);
+  }
+
+  private buildAuthResponse(user: User) {
+    const payload = { sub: user.id, email: user.email, role: user.role };
+    const accessToken = this.jwtService.sign(payload);
+
     return {
-      accessToken: `mock-token-for-${user.email}`,
-      user: { email: user.email, role: user.role },
+      accessToken,
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        createdAt: user.createdAt,
+      },
     };
   }
 }
