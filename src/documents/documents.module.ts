@@ -1,10 +1,30 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+
 import { DocumentsController } from './documents.controller';
 import { DocumentsService } from './documents.service';
 
+import { Document } from './entities/document.entity';
+import { Application } from '../applications/entities/application.entity';
+
+import { SupabaseModule } from '../supabase/supabase.module';
+
 @Module({
-  controllers: [DocumentsController],
-  providers: [DocumentsService],
-  exports: [DocumentsService],
+  imports: [
+    TypeOrmModule.forFeature([
+      Document,
+      Application,
+    ]),
+    SupabaseModule,
+  ],
+  controllers: [
+    DocumentsController,
+  ],
+  providers: [
+    DocumentsService,
+  ],
+  exports: [
+    DocumentsService,
+  ],
 })
 export class DocumentsModule {}

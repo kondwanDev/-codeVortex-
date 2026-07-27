@@ -3,9 +3,12 @@ import {
   PrimaryGeneratedColumn,
   Column,
   OneToOne,
+  OneToMany,
   JoinColumn,
 } from 'typeorm';
 import { User } from '../../auth/entities/user.entity';
+import { Application } from '../../applications/entities/application.entity';
+import { BankAccount } from '../../bank-accounts/entities/bank-account.entity';
 
 @Entity('customers')
 export class Customer {
@@ -33,4 +36,10 @@ export class Customer {
 
   @Column({ type: 'date' })
   dateOfBirth!: Date;
+
+  @OneToMany(() => Application, (application) => application.customer)
+  applications!: Application[];
+
+  @OneToMany(() => BankAccount, (bankAccount) => bankAccount.customer)
+  bankAccounts!: BankAccount[];
 }

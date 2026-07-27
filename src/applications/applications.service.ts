@@ -1,90 +1,232 @@
-import { Injectable } from '@nestjs/common';
-import { ApplicationStatus, BankAccountStatus } from '../common/enums';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+} from '@nestjs/common';
 
-export interface CreateApplicationDto {
-  customerId: string;
-  accountTypeId: string;
-}
+import { InjectRepository } from '@nestjs/typeorm';
 
-export interface ApplicationRecord {
-  id: string;
-  customerId: string;
-  accountTypeId: string;
-  status: ApplicationStatus;
-  submittedAt: string;
-}
+import { Repository } from 'typeorm';
 
-export interface BankAccountRecord {
-  id: string;
-  customerId: string;
-  accountTypeId: string;
-  accountNumber: string;
-  status: BankAccountStatus;
-  createdAt: string;
-  applicationId?: string;
-}
+import { Application } from './entities/application.entity';
+import { Customer } from '../customers/entities/customer.entity';
+
+import { CreateApplicationDto } from './dtos/create-application.dto';
+
+import { ResubmitApplicationDto } from './dtos/resubmit-application.dto';
+
+import { UpdateApplicationStatusDto } from './dtos/update-application-stauts.dto';
+
+import { ApplicationStatus } from './entities/application-status.enum';
 
 @Injectable()
 export class ApplicationsService {
-  private readonly applications = new Map<string, ApplicationRecord>();
-  private readonly bankAccounts = new Map<string, BankAccountRecord>();
 
-  create(dto: CreateApplicationDto): ApplicationRecord {
-    const application: ApplicationRecord = {
-      id: `app-${Date.now()}`,
-      customerId: dto.customerId,
-      accountTypeId: dto.accountTypeId,
-      status: ApplicationStatus.Pending,
-      submittedAt: new Date().toISOString(),
-    };
+  constructor(
 
-    this.applications.set(application.id, application);
-    return application;
-  }
+    @InjectRepository(Application)
+    private readonly applicationRepository: Repository<Application>,
 
-  list(): ApplicationRecord[] {
-    return Array.from(this.applications.values());
-  }
+    @InjectRepository(Customer)
+    private readonly customerRepository: Repository<Customer>,
 
-  getById(id: string): ApplicationRecord | undefined {
-    return this.applications.get(id);
-  }
+  ) {}
 
-  listPending(): ApplicationRecord[] {
-    return this.list().filter((application) => application.status === ApplicationStatus.Pending);
-  }
+  async create(
+    userId: string,
+    dto: CreateApplicationDto,
+  ) {
 
-  approve(id: string): ApplicationRecord {
-    const application = this.applications.get(id);
-    if (!application) {
-      throw new Error('Application not found');
-    }
-
-    application.status = ApplicationStatus.Approved;
-    this.bankAccounts.set(application.id, {
-      id: `acct-${Date.now()}`,
-      customerId: application.customerId,
-      accountTypeId: application.accountTypeId,
-      accountNumber: `100${Date.now().toString().slice(-6)}`,
-      status: BankAccountStatus.Active,
-      createdAt: new Date().toISOString(),
-      applicationId: application.id,
+    const customer = await this.customerRepository.findOne({
+      where: {
+        user: {
+          id: userId,
+        },
+      },
     });
 
-    return application;
-  }
-
-  reject(id: string): ApplicationRecord {
-    const application = this.applications.get(id);
-    if (!application) {
-      throw new Error('Application not found');
+    if (!customer) {
+      throw new NotFoundException(
+        'Customer profile not found',
+      );
     }
 
-    application.status = ApplicationStatus.Rejected;
-    return application;
+    const existingApplication =
+      await this.applicationRepository.findOne({
+
+        where: {
+          customer: {
+            id: customer.id,
+          },
+          status: ApplicationStatus.PENDING,
+        },
+      });
+
+    if (existingApplication) {
+      throw new ConflictException(
+        'You already have a pending application.',
+      );
+    }
+
+    const application =
+      this.applicationRepository.create({
+
+        customer,
+
+        accountType: dto.accountType,
+
+        status: ApplicationStatus.PENDING,
+
+      });
+
+    return await this.applicationRepository.save(
+      application,
+    );
   }
 
-  getBankAccountByApplicationId(applicationId: string): BankAccountRecord | undefined {
-    return this.bankAccounts.get(applicationId);
+  async findAll() {
+
+    return await this.applicationRepository.find({
+
+      relations: {
+        customer: true,
+      },
+
+      order: {
+        submittedAt: 'DESC',
+      },
+
+    });
+
   }
+
+  async findOne(id: string) {
+
+    const application =
+      await this.applicationRepository.findOne({
+
+        where: {
+          id,
+        },
+
+        relations: {
+          customer: true,
+        },
+
+      });
+
+    if (!application) {
+
+      throw new NotFoundException(
+        'Application not found',
+      );
+
+    }
+
+    return application;
+
+  }
+
+  async findMyApplications(userId: string) {
+
+    const customer =
+      await this.customerRepository.findOne({
+
+        where: {
+          user: {
+            id: userId,
+          },
+        },
+
+      });
+
+    if (!customer) {
+
+      throw new NotFoundException(
+        'Customer not found',
+      );
+
+    }
+
+    return await this.applicationRepository.find({
+
+      where: {
+        customer: {
+          id: customer.id,
+        },
+      },
+
+      order: {
+        submittedAt: 'DESC',
+      },
+
+    });
+
+  }
+
+  async approve(id: string) {
+
+    const application =
+      await this.findOne(id);
+
+    application.status =
+      ApplicationStatus.APPROVED;
+
+    application.remarks =null;
+
+    return await this.applicationRepository.save(
+      application,
+    );
+
+  }
+
+  async reject(
+    id: string,
+    dto: UpdateApplicationStatusDto,
+  ) {
+
+    const application =
+      await this.findOne(id);
+
+    application.status =
+      ApplicationStatus.REJECTED;
+
+    application.remarks = dto.rejectionReason ?? null;
+
+    return await this.applicationRepository.save(
+      application,
+    );
+
+  }
+
+  async requestResubmission(
+    id: string,
+    dto: ResubmitApplicationDto,
+) {
+
+    const application =
+        await this.findOne(id);
+
+    if (
+        application.status ===
+        ApplicationStatus.APPROVED
+    ) {
+        throw new BadRequestException(
+            'Approved applications cannot be resubmitted.',
+        );
+    }
+
+    application.status =
+        ApplicationStatus.RESUBMISSION;
+
+    application.remarks =
+        dto.remarks;
+
+    return await this.applicationRepository.save(
+        application,
+    );
+
+}
+
 }
